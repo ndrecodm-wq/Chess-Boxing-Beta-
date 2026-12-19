@@ -1,0 +1,63 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up the app project (made automatically)
+        run: |
+          mkdir -p www
+          if [ -f index.html ]; then cp index.html www/index.html; fi
+          test -f www/index.html || (echo "ERROR: index.html not found in the repo" && exit 1)
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          echo '{"appId":"com.chessboxing.game","appName":"Chess Boxing (Beta)","webDir":"www","backgroundColor":"#150a30","server":{"androidScheme":"https"}}' > capacitor.config.json
+
+      - name: Create Android project, lock landscape, allow microphone
+        run: |
+          npx cap add android
+          sed -i 's/<activity /<activity android:screenOrientation="sensorLandscape" /' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><application#' android/app/src/main/AndroidManifest.xml
+
+      - name: Add the app icon (skipped if no icon png is found or this step fails)
+        continue-on-error: true
+        run: |
+          ICON=$(find . -maxdepth 1 -iname 'icon*.png' | head -n 1)
+          echo "Using icon file: $ICON"
+          test -n "$ICON"
+          mkdir -p assets
+          cp "$ICON" assets/icon-only.png
+          npm install @capacitor/assets@3
+          npx capacitor-assets generate --android --iconBackgroundColor '#ffffff' --iconBackgroundColorDark '#ffffff'
+
+      - name: Copy the game into Android
+        run: npx cap sync android
+
+      - name: Build the APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/ChessBoxing-Beta.apk
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ChessBoxing-Beta
+          path: android/app/build/outputs/apk/debug/ChessBoxing-Beta.apk
